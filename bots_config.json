@@ -1,0 +1,16 @@
+{
+  "support_bot": {
+    "owner": "ehab736",
+    "status": "running",
+    "mode": "polling",
+    "token_preview": "123456:ABC-DEF...",
+    "pid": 4120,
+    "runner": "telegram_bot.py",
+    "log_file": "LOGS/support_bot.log",
+    "auto_restart": true,
+    "restart_count": 0,
+    "started_at": "2026-12-31T14:05:00+03:00",
+    "stopped_at": null,
+    "last_error": null
+  }
+}

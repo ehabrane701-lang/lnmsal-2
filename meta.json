@@ -1,0 +1,20 @@
+{
+  "name": "my-bot",
+  "folder": "ehab736_my-bot_1735640000",
+  "owner": "ehab736",
+  "language": "python",
+  "startup_file": "main.py",
+  "port": 8105,
+  "plan": "free",
+  "limits": {
+    "ram_mb": 256,
+    "cpu": 0.5,
+    "storage_mb": 100
+  },
+  "runtime": {
+    "mode": "subprocess",
+    "auto_restart": false,
+    "docker_container": null
+  },
+  "created_at": "2026-12-31T14:00:00+03:00"
+}

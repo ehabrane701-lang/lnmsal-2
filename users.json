@@ -1,0 +1,9 @@
+{
+  "ehab736": {
+    "email": "admin@ehabhost.local",
+    "is_admin": true,
+    "plan": "ultra",
+    "max_servers": 999999,
+    "max_file_size_mb": 500
+  }
+}

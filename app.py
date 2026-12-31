@@ -313,6 +313,13 @@ db_session = scoped_session(sessionmaker(bind=engine, autocommit=False, autoflus
 Base = declarative_base()
 Base.query = db_session.query_property()
 
+@app.after_request
+def add_cors_headers(response):
+    response.headers.setdefault("Access-Control-Allow-Origin", "*")
+    response.headers.setdefault("Access-Control-Allow-Headers", "Content-Type, Authorization, X-API-Key")
+    response.headers.setdefault("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, PATCH, OPTIONS")
+    return response
+
 @app.teardown_appcontext
 def shutdown_session(exception=None):
     if exception is not None:
@@ -417,6 +424,24 @@ def create_default_admin():
 
 create_default_admin()
 
+def get_auth_user():
+    u = session.get("username")
+    if u:
+        return u
+    api_key = (
+        request.headers.get("X-API-Key")
+        or request.args.get("api_key")
+        or ""
+    ).strip()
+    auth_header = request.headers.get("Authorization", "")
+    if not api_key and auth_header.lower().startswith("bearer "):
+        api_key = auth_header[7:].strip()
+    if api_key:
+        user = db_session.query(User).filter_by(api_key=api_key).first()
+        if user and not user.is_banned:
+            return user.username
+    return None
+
 # ============== الحماية من الملفات الضارة والمسارات (عزل كامل لكل مستخدم) ==============
 BLOCKED_PATTERNS = [
     ".env", ".key", ".pem", ".p12", ".pfx", "id_rsa", "id_ed25519",
@@ -451,7 +476,7 @@ def scan_malicious_content(filename, content_bytes):
     sample = content_bytes[:65536].decode("utf-8", errors="ignore")
     signatures = [
         r"rm\s+-rf\s+/", r":\(\)\{\s*:\|\:&\s*\};:",
-        r"eval\s*\(\s*base64_decode", r"subprocess\.call\(\s*\[?['\"]?rm['\"]?",
+        r"eval\s*\(\s*base64_decode", r'subprocess\.call\(\s*\[?["\']?rm["\']?',
         r"wget\s+http.*\|\s*sh", r"curl\s+http.*\|\s*sh"
     ]
     for sig in signatures:
@@ -868,11 +893,11 @@ def extract_js_imports(server_path):
             try:
                 with open(fp, "r", encoding="utf-8", errors="ignore") as f:
                     content = f.read()
-                for m in re.findall(r"""require\(\s*['"]([@a-zA-Z0-9._/-]+)['"]\s*\)""", content):
+                for m in re.findall(r"""require\(\s*["']([@a-zA-Z0-9._/-]+)["']\s*\)""", content):
                     pkg = m.split("/")[0] if not m.startswith("@") else "/".join(m.split("/")[:2])
                     if pkg and pkg not in builtin_node and not m.startswith("."):
                         found.add(pkg)
-                for m in re.findall(r"""from\s+['"]([@a-zA-Z0-9._/-]+)['"]""", content):
+                for m in re.findall(r"""from\s+["']([@a-zA-Z0-9._/-]+)["']""", content):
                     pkg = m.split("/")[0] if not m.startswith("@") else "/".join(m.split("/")[:2])
                     if pkg and pkg not in builtin_node and not m.startswith("."):
                         found.add(pkg)
@@ -1159,6 +1184,7 @@ def start_server_process(folder):
     env = os.environ.copy()
     env["PORT"] = str(port)
     env["SERVER_PORT"] = str(port)
+    env["BASE_PATH"] = f"/p/{folder}"
     env["NODE_PATH"] = os.path.join(srv.path, "node_modules")
 
     if lang in ("nodejs", "javascript", "js"):
@@ -1567,7 +1593,7 @@ body{background:var(--bg);color:var(--text);min-height:100vh;display:flex;flex-d
               <button class="btn sm" onclick="repairLogs()">🛠️ إصلاح السجلات</button>
             </div>
           </div>
-          <div id="filesCompactLogs" class="logs compact">جاهز للتشغيل — الملفات لا تعمل تلقائياً، اضغط "تشغيل" لبدء السيرفر.</div>
+          <div id="filesCompactLogs" class="logs compact">جاهز — يتم تشغيل التطبيقات تلقائياً عند رفع/ربط الملفات أو بالضغط على "تشغيل".</div>
         </div>
       </section>
 
@@ -1755,7 +1781,7 @@ let selectedCreateLang = "python";
 let renameCallback = null;
 
 function escapeHtml(s){
-  return String(s ?? "").replace(/[&<>"']/g, m => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]));
+  return String(s ?? "").replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 }
 
 function escapeJs(s){
@@ -2152,8 +2178,8 @@ async function handleFilesUpload(fileList){
   for(const f of fileList) fd.append("files[]", f);
   const r = await fetch(`/api/files/upload/${encodeURIComponent(currentServer)}`, {method:"POST", body:fd});
   const d = await r.json();
-  toast(d.message || "تم الرفع");
-  await loadFiles();
+  toast(d.message || "تم الرفع والتشغيل التلقائي");
+  await refreshAll();
 }
 
 async function handleZipUpload(fileList){
@@ -2162,8 +2188,8 @@ async function handleZipUpload(fileList){
   fd.append("files[]", fileList[0]);
   const r = await fetch(`/api/files/upload/${encodeURIComponent(currentServer)}`, {method:"POST", body:fd});
   const d = await r.json();
-  toast(d.message || "تم رفع الملف المضغوط");
-  await loadFiles();
+  toast(d.message || "تم رفع الملف المضغوط والتشغيل التلقائي");
+  await refreshAll();
 }
 
 function openCreateFolderModal(){
@@ -2504,7 +2530,10 @@ def api_login():
     db_session.commit()
     session["username"] = username
     session.permanent = bool(data.get("remember_me", False))
-    return jsonify({"success": True, "message": "تم تسجيل الدخول بنجاح", "username": username, "is_admin": user.is_admin})
+    return jsonify({
+        "success": True, "message": "تم تسجيل الدخول بنجاح",
+        "username": username, "is_admin": user.is_admin, "api_key": user.api_key
+    })
 
 @app.route("/api/logout", methods=["POST"])
 def api_logout():
@@ -2515,15 +2544,15 @@ def api_logout():
 
 @app.route("/api/current_user")
 def api_current_user():
-    u = session.get("username")
+    u = get_auth_user()
     if not u:
         return jsonify({"success": False})
     user = get_user(u)
-    return jsonify({"success": True, "username": u, "is_admin": bool(user and user.is_admin)})
+    return jsonify({"success": True, "username": u, "is_admin": bool(user and user.is_admin), "api_key": user.api_key if user else None})
 
 @app.route("/api/pricing/select", methods=["POST"])
 def select_pricing():
-    u = session.get("username")
+    u = get_auth_user()
     if not u:
         return jsonify({"success": False}), 401
     user = get_user(u)
@@ -2549,7 +2578,7 @@ def select_pricing():
 @app.route("/api/servers")
 @app.route("/servers")
 def list_servers():
-    u = session.get("username")
+    u = get_auth_user()
     if not u:
         return jsonify({"success": False}), 401
     user = get_user(u)
@@ -2589,7 +2618,7 @@ def list_servers():
 @app.route("/api/server/add", methods=["POST"])
 @app.route("/add", methods=["POST"])
 def add_server():
-    u = session.get("username")
+    u = get_auth_user()
     if not u:
         return jsonify({"success": False, "message": "غير مصرح"}), 401
     user = get_user(u)
@@ -2618,7 +2647,7 @@ def add_server():
 
 @app.route("/api/server/rename/<folder>", methods=["POST"])
 def rename_server_folder(folder):
-    u = session.get("username")
+    u = get_auth_user()
     if not u:
         return jsonify({"success": False}), 401
     srv = db_session.query(Server).filter_by(folder=folder, owner=u).first()
@@ -2633,7 +2662,7 @@ def rename_server_folder(folder):
 
 @app.route("/api/server/action/<folder>/<action>", methods=["POST"])
 def server_action(folder, action):
-    u = session.get("username")
+    u = get_auth_user()
     if not u:
         return jsonify({"success": False}), 401
     srv = db_session.query(Server).filter_by(folder=folder, owner=u).first()
@@ -2663,7 +2692,7 @@ def server_action(folder, action):
 
 @app.route("/api/server/stats/<folder>")
 def server_stats(folder):
-    u = session.get("username")
+    u = get_auth_user()
     if not u:
         return jsonify({"success": False}), 401
     srv = db_session.query(Server).filter_by(folder=folder, owner=u).first()
@@ -2681,7 +2710,7 @@ def server_stats(folder):
 
 @app.route("/api/server/logs/repair/<folder>", methods=["POST"])
 def repair_server_logs(folder):
-    u = session.get("username")
+    u = get_auth_user()
     if not u:
         return jsonify({"success": False}), 401
     srv = db_session.query(Server).filter_by(folder=folder, owner=u).first()
@@ -2698,7 +2727,7 @@ def repair_server_logs(folder):
 
 @app.route("/api/server/set-startup/<folder>", methods=["POST"])
 def set_startup(folder):
-    u = session.get("username")
+    u = get_auth_user()
     if not u:
         return jsonify({"success": False}), 401
     srv = db_session.query(Server).filter_by(folder=folder, owner=u).first()
@@ -2710,11 +2739,16 @@ def set_startup(folder):
         return jsonify({"success": False, "message": "الملف غير موجود"}), 404
     srv.startup_file = filename
     db_session.commit()
-    return jsonify({"success": True, "message": f"✅ تم تعيين {filename} كملف تشغيل"})
+    auto_ok = restart_server(folder) if srv.status == "Running" else start_server_process(folder)
+    return jsonify({
+        "success": True,
+        "auto_started": auto_ok,
+        "message": f"✅ تم تعيين {filename} كملف تشغيل" + (" وتم التشغيل تلقائياً" if auto_ok else "")
+    })
 
 @app.route("/api/server/install/<folder>", methods=["POST"])
 def install_reqs(folder):
-    u = session.get("username")
+    u = get_auth_user()
     if not u:
         return jsonify({"success": False}), 401
     srv = db_session.query(Server).filter_by(folder=folder, owner=u).first()
@@ -2748,7 +2782,7 @@ def install_reqs(folder):
 # ============== الملفات ==============
 @app.route("/api/files/list/<folder>")
 def list_files(folder):
-    u = session.get("username")
+    u = get_auth_user()
     if not u:
         return jsonify([]), 401
     srv = db_session.query(Server).filter_by(folder=folder, owner=u).first()
@@ -2769,7 +2803,7 @@ def list_files(folder):
 
 @app.route("/api/files/mkdir/<folder>", methods=["POST"])
 def make_server_dir(folder):
-    u = session.get("username")
+    u = get_auth_user()
     if not u:
         return jsonify({"success": False}), 401
     srv = db_session.query(Server).filter_by(folder=folder, owner=u).first()
@@ -2786,7 +2820,7 @@ def make_server_dir(folder):
 
 @app.route("/api/files/upload/<folder>", methods=["POST"])
 def upload_files(folder):
-    u = session.get("username")
+    u = get_auth_user()
     if not u:
         return jsonify({"success": False}), 401
     srv = db_session.query(Server).filter_by(folder=folder, owner=u).first()
@@ -2795,6 +2829,7 @@ def upload_files(folder):
     files = request.files.getlist("files[]")
     saved = 0
     uploaded_js = []
+    uploaded_py = []
     for f in files:
         if not f or not f.filename:
             continue
@@ -2811,6 +2846,8 @@ def upload_files(folder):
             out.write(raw)
         if safe.lower().endswith(".js"):
             uploaded_js.append(safe)
+        if safe.lower().endswith(".py"):
+            uploaded_py.append(safe)
         if safe.lower().endswith(".zip"):
             with zipfile.ZipFile(dest, "r") as z:
                 for member in z.namelist():
@@ -2827,17 +2864,33 @@ def upload_files(folder):
                             mf.write(z.read(member))
                         if member.lower().endswith(".js"):
                             uploaded_js.append(os.path.basename(member))
+                        if member.lower().endswith(".py"):
+                            uploaded_py.append(os.path.basename(member))
         saved += 1
+
     if (srv.language or "").lower() in ("nodejs", "javascript", "js") or uploaded_js:
         if not srv.startup_file and uploaded_js:
             srv.startup_file = "index.js" if "index.js" in uploaded_js else uploaded_js[0]
             db_session.commit()
         ensure_js_project_ready(srv.path)
-    return jsonify({"success": True, "message": f"✅ تم رفع {saved} ملف بأمان"})
+    elif not srv.startup_file and uploaded_py:
+        srv.startup_file = "main.py" if "main.py" in uploaded_py else uploaded_py[0]
+        db_session.commit()
+
+    # تشغيل التطبيق تلقائياً عند ربط/رفع الملفات
+    auto_started = False
+    if saved > 0:
+        auto_started = restart_server(folder) if srv.status == "Running" else start_server_process(folder)
+
+    return jsonify({
+        "success": True,
+        "auto_started": auto_started,
+        "message": f"✅ تم رفع {saved} ملف بأمان" + (" وتم التشغيل التلقائي" if auto_started else "")
+    })
 
 @app.route("/api/files/content/<folder>/<path:filename>")
 def get_file_content(folder, filename):
-    u = session.get("username")
+    u = get_auth_user()
     if not u:
         return jsonify({"content": ""}), 401
     srv = db_session.query(Server).filter_by(folder=folder, owner=u).first()
@@ -2851,7 +2904,7 @@ def get_file_content(folder, filename):
 
 @app.route("/api/files/save/<folder>/<path:filename>", methods=["POST"])
 def save_file(folder, filename):
-    u = session.get("username")
+    u = get_auth_user()
     if not u:
         return jsonify({"success": False}), 401
     srv = db_session.query(Server).filter_by(folder=folder, owner=u).first()
@@ -2871,7 +2924,7 @@ def save_file(folder, filename):
 
 @app.route("/api/files/rename/<folder>", methods=["POST"])
 def rename_file(folder):
-    u = session.get("username")
+    u = get_auth_user()
     if not u:
         return jsonify({"success": False}), 401
     srv = db_session.query(Server).filter_by(folder=folder, owner=u).first()
@@ -2891,7 +2944,7 @@ def rename_file(folder):
 
 @app.route("/api/files/delete/<folder>", methods=["POST"])
 def delete_files(folder):
-    u = session.get("username")
+    u = get_auth_user()
     if not u:
         return jsonify({"success": False}), 401
     srv = db_session.query(Server).filter_by(folder=folder, owner=u).first()
@@ -2911,7 +2964,7 @@ def delete_files(folder):
 
 @app.route("/api/files/download/<folder>/<path:filename>")
 def download_file(folder, filename):
-    u = session.get("username")
+    u = get_auth_user()
     if not u:
         return jsonify({"success": False}), 401
     srv = db_session.query(Server).filter_by(folder=folder, owner=u).first()
@@ -2922,38 +2975,56 @@ def download_file(folder, filename):
         return jsonify({"success": False}), 404
     return send_file(fp, as_attachment=True)
 
-# ============== رابط المشروع والبروكسي ==============
-@app.route("/p/<folder>/", defaults={"subpath": ""})
-@app.route("/p/<folder>/<path:subpath>")
+# ============== رابط المشروع والبروكسي (تشغيل تلقائي عند الربط) ==============
+@app.route("/p/<folder>/", defaults={"subpath": ""}, methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"])
+@app.route("/p/<folder>/<path:subpath>", methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"])
 def project_runner_link(folder, subpath):
-    u = session.get("username")
+    if request.method == "OPTIONS":
+        return ("", 204)
+    u = get_auth_user()
     if not u:
         return jsonify({"error": "Unauthorized"}), 401
     srv = db_session.query(Server).filter_by(folder=folder, owner=u).first()
     if not srv:
         return jsonify({"error": "Project not found"}), 404
-    if srv.status == "Running" and srv.port:
-        try:
-            url = f"http://127.0.0.1:{srv.port}/{subpath}"
-            if request.query_string:
-                url += "?" + request.query_string.decode("utf-8", errors="ignore")
-            headers = {k: v for k, v in request.headers if k.lower() != "host"}
-            resp = requests.request(request.method, url, headers=headers, data=request.get_data(), timeout=10)
-            out = make_response(resp.content, resp.status_code)
-            if "Content-Type" in resp.headers:
-                out.headers["Content-Type"] = resp.headers["Content-Type"]
-            return out
-        except Exception as e:
-            logger.warning("Proxy fallback for %s (%s): %s", folder, subpath, e)
+
+    # تشغيل تلقائي عند أي ربط/طلب على الرابط
+    if srv.status != "Running":
+        start_server_process(folder)
+
+    if srv.port:
+        for _ in range(6):
+            try:
+                url = f"http://127.0.0.1:{srv.port}/{subpath}"
+                if request.query_string:
+                    url += "?" + request.query_string.decode("utf-8", errors="ignore")
+                headers = {
+                    k: v for k, v in request.headers
+                    if k.lower() not in ("host", "connection", "content-length")
+                }
+                resp = requests.request(request.method, url, headers=headers, data=request.get_data(), timeout=15)
+                out = make_response(resp.content, resp.status_code)
+                for k, v in resp.headers.items():
+                    if k.lower() not in ("content-encoding", "content-length", "transfer-encoding", "connection"):
+                        out.headers[k] = v
+                return out
+            except requests.exceptions.ConnectionError:
+                time.sleep(0.35)
+            except Exception as e:
+                logger.warning("Proxy fallback for %s (%s): %s", folder, subpath, e)
+                break
+
     target = subpath or srv.startup_file or "index.html"
     fp = os.path.join(srv.path, target)
     if not is_user_isolated_path(u, fp) or not os.path.isfile(fp):
         return jsonify({"status": srv.status, "port": srv.port, "message": "المشروع جاهز للتشغيل أو الملف غير موجود"}), 200
     return send_file(fp)
 
-@app.route("/proxy/<int:port>/<path:path>", methods=["GET", "POST", "PUT", "DELETE", "PATCH"])
+@app.route("/proxy/<int:port>/<path:path>", methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"])
 def proxy(port, path):
-    u = session.get("username")
+    if request.method == "OPTIONS":
+        return ("", 204)
+    u = get_auth_user()
     if not u:
         return jsonify({"error": "Unauthorized"}), 401
     if port < PORT_RANGE_START or port > PORT_RANGE_END:
@@ -2961,15 +3032,20 @@ def proxy(port, path):
     owned_srv = db_session.query(Server).filter_by(owner=u, port=port).first()
     if not owned_srv and not is_admin(u):
         return jsonify({"error": "Forbidden port"}), 403
+    if owned_srv and owned_srv.status != "Running":
+        start_server_process(owned_srv.folder)
     url = f"http://127.0.0.1:{port}/{path}"
     if request.query_string:
         url += "?" + request.query_string.decode("utf-8", errors="ignore")
-    headers = {k: v for k, v in request.headers if k.lower() != "host"}
+    headers = {
+        k: v for k, v in request.headers
+        if k.lower() not in ("host", "connection", "content-length")
+    }
     try:
         resp = requests.request(request.method, url, headers=headers, data=request.get_data(), timeout=30)
         out = make_response(resp.content, resp.status_code)
         for k, v in resp.headers.items():
-            if k.lower() not in ("content-encoding", "content-length", "transfer-encoding"):
+            if k.lower() not in ("content-encoding", "content-length", "transfer-encoding", "connection"):
                 out.headers[k] = v
         return out
     except requests.exceptions.ConnectionError as e:
@@ -2982,7 +3058,7 @@ def proxy(port, path):
 # ============== بوتات تلجرام ==============
 @app.route("/api/telegram/start", methods=["POST"])
 def start_telegram_bot():
-    u = session.get("username")
+    u = get_auth_user()
     if not u:
         return jsonify({"success": False}), 401
     data = request.get_json(silent=True) or {}
@@ -3010,7 +3086,7 @@ def start_telegram_bot():
 
 @app.route("/api/telegram/list")
 def list_telegram_bots():
-    if not session.get("username"):
+    if not get_auth_user():
         return jsonify({"success": False}), 401
     cfg = load_bots_config()
     bots = []
@@ -3021,6 +3097,6 @@ def list_telegram_bots():
     return jsonify({"success": True, "bots": bots})
 
 if __name__ == "__main__":
-    port = int(os.environ.get("SERVER_PORT", 21910))
+    port = int(os.environ.get("SERVER_PORT", os.environ.get("PORT", 21910)))
     logger.info("بدء تشغيل خادم EHAB HOST على المنفذ %s", port)
     app.run(host="0.0.0.0", port=port, debug=False)

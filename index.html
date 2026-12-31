@@ -301,7 +301,7 @@ body{background:var(--bg);color:var(--text);min-height:100vh;display:flex;flex-d
               <button class="btn sm" onclick="repairLogs()">🛠️ إصلاح السجلات</button>
             </div>
           </div>
-          <div id="filesCompactLogs" class="logs compact">جاهز للتشغيل — الملفات لا تعمل تلقائياً، اضغط "تشغيل" لبدء السيرفر.</div>
+          <div id="filesCompactLogs" class="logs compact">جاهز — يتم تشغيل التطبيقات تلقائياً عند رفع/ربط الملفات أو بالضغط على "تشغيل".</div>
         </div>
       </section>
 
@@ -489,7 +489,7 @@ let selectedCreateLang = "python";
 let renameCallback = null;
 
 function escapeHtml(s){
-  return String(s ?? "").replace(/[&<>"']/g, m => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]));
+  return String(s ?? "").replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 }
 
 function escapeJs(s){
@@ -886,8 +886,8 @@ async function handleFilesUpload(fileList){
   for(const f of fileList) fd.append("files[]", f);
   const r = await fetch(`/api/files/upload/${encodeURIComponent(currentServer)}`, {method:"POST", body:fd});
   const d = await r.json();
-  toast(d.message || "تم الرفع");
-  await loadFiles();
+  toast(d.message || "تم الرفع والتشغيل التلقائي");
+  await refreshAll();
 }
 
 async function handleZipUpload(fileList){
@@ -896,8 +896,8 @@ async function handleZipUpload(fileList){
   fd.append("files[]", fileList[0]);
   const r = await fetch(`/api/files/upload/${encodeURIComponent(currentServer)}`, {method:"POST", body:fd});
   const d = await r.json();
-  toast(d.message || "تم رفع الملف المضغوط");
-  await loadFiles();
+  toast(d.message || "تم رفع الملف المضغوط والتشغيل التلقائي");
+  await refreshAll();
 }
 
 function openCreateFolderModal(){

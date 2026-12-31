@@ -489,7 +489,11 @@ let selectedCreateLang = "python";
 let renameCallback = null;
 
 function escapeHtml(s){
-  return String(s ?? "").replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+  return String(s ?? "").replace(/[&<>"']/g, m => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]));
+}
+
+function escapeJs(s){
+  return String(s ?? "").replace(/\\/g, "\\\\").replace(/'/g, "\\'");
 }
 
 function toast(msg){
@@ -677,11 +681,11 @@ function updateShareUrl(){
   if(filesTitle) filesTitle.textContent = `ملفات: ${srv.title}`;
   if(filesStatus){
     const running = srv.status === "Running";
-    filesStatus.className = `badge ${running ? 'run' : 'off'}`;
+    filesStatus.className = `badge ${running ? "run" : "off"}`;
     filesStatus.textContent = running ? "يعمل الآن" : "متوقف";
   }
   if(filesLang){
-    filesLang.className = `badge ${srv.language === 'nodejs' ? 'js' : (srv.language === 'php' ? 'php' : 'py')}`;
+    filesLang.className = `badge ${srv.language === "nodejs" ? "js" : (srv.language === "php" ? "php" : "py")}`;
     filesLang.textContent = srv.language === "nodejs" ? "JS (Node.js)" : (srv.language === "php" ? "PHP" : "Python");
   }
   if(filesPort) filesPort.textContent = `Port: ${srv.port}`;
@@ -737,12 +741,12 @@ function serverCardHTML(s){
   const isRun = s.status === "Running";
   const langLabel = s.language === "nodejs" ? "JS (Node.js)" : (s.language === "php" ? "PHP" : "Python");
   const langCls = s.language === "nodejs" ? "js" : (s.language === "php" ? "php" : "py");
-  const safeFolder = escapeHtml(s.folder);
+  const jsFolder = escapeJs(s.folder);
   return `
-    <div class="card srv-card ${isSel ? 'selected' : ''}" onclick="selectServer('${safeFolder}')">
+    <div class="card srv-card ${isSel ? "selected" : ""}" onclick="selectServer('${jsFolder}')">
       <div class="row" style="justify-content:space-between">
         <strong style="font-size:15px">${escapeHtml(s.title)}</strong>
-        <span class="badge ${isRun ? 'run' : 'off'}">${isRun ? '● يعمل' : '● متوقف'}</span>
+        <span class="badge ${isRun ? "run" : "off"}">${isRun ? "● يعمل" : "● متوقف"}</span>
       </div>
       <div class="srv-meta">
         <span class="badge ${langCls}">${escapeHtml(langLabel)}</span>
@@ -750,10 +754,10 @@ function serverCardHTML(s){
         <span>RAM: ${escapeHtml(s.ram_limit)}MB</span>
       </div>
       <div class="row" style="margin-top:4px" onclick="event.stopPropagation()">
-        <button class="btn primary sm" onclick="selectServer('${safeFolder}');navTo('files')">📁 فتح الملفات</button>
-        <button class="btn ok sm" onclick="selectServer('${safeFolder}');serverAction('start')">▶ تشغيل</button>
-        <button class="btn sm" onclick="selectServer('${safeFolder}');serverAction('stop')">⏹ إيقاف</button>
-        <button class="btn danger sm" onclick="selectServer('${safeFolder}');deleteCurrentServer()">🗑 حذف</button>
+        <button class="btn primary sm" onclick="selectServer('${jsFolder}');navTo('files')">📁 فتح الملفات</button>
+        <button class="btn ok sm" onclick="selectServer('${jsFolder}');serverAction('start')">▶ تشغيل</button>
+        <button class="btn sm" onclick="selectServer('${jsFolder}');serverAction('stop')">⏹ إيقاف</button>
+        <button class="btn danger sm" onclick="selectServer('${jsFolder}');deleteCurrentServer()">🗑 حذف</button>
       </div>
     </div>
   `;
@@ -804,7 +808,7 @@ function renderNameSuggestions(lang){
   const box = document.getElementById("nameSuggestions");
   const samples = [generateSuggestedName(lang), generateSuggestedName(lang), generateSuggestedName(lang)];
   box.innerHTML = `<span style="font-size:11px;color:var(--muted)">اقتراحات سريعة:</span>` +
-    samples.map(s=>`<span class="chip" onclick="document.getElementById('newServerName').value='${escapeHtml(s)}'">${escapeHtml(s)}</span>`).join("");
+    samples.map(s=>`<span class="chip" onclick="document.getElementById('newServerName').value='${escapeJs(s)}'">${escapeHtml(s)}</span>`).join("");
 }
 
 async function submitCreateServer(){
@@ -931,25 +935,28 @@ async function loadFiles(){
   box.innerHTML = files.map((f, i)=>{
     const isStartup = srv && srv.startup === f.name;
     const safeName = escapeHtml(f.name);
+    const jsName = escapeJs(f.name);
+    const jsSize = escapeJs(f.size || "");
+    const jsMod = escapeJs(f.modified || "");
     return `
       <div class="file-row">
         <div class="file-info">
-          <input type="checkbox" ${selectedFiles.has(f.name)?'checked':''} onchange="toggleSelect('${safeName}', this.checked)">
-          <span style="font-size:18px">${f.is_dir ? '📁' : '📄'}</span>
+          <input type="checkbox" ${selectedFiles.has(f.name) ? "checked" : ""} onchange="toggleSelect('${jsName}', this.checked)">
+          <span style="font-size:18px">${f.is_dir ? "📁" : "📄"}</span>
           <div style="min-width:0">
-            <div class="file-name" onclick="${f.is_dir ? '' : `openEditor('${safeName}')`}">${safeName} ${isStartup ? '<span class="badge run">ملف التشغيل</span>' : ''}</div>
-            <div style="color:var(--muted);font-size:11px">${escapeHtml(f.size)} · ${escapeHtml(f.modified || '')}</div>
+            <div class="file-name" onclick="${f.is_dir ? "" : `openEditor('${jsName}')`}">${safeName} ${isStartup ? '<span class="badge run">ملف التشغيل</span>' : ""}</div>
+            <div style="color:var(--muted);font-size:11px">${escapeHtml(f.size)} · ${escapeHtml(f.modified || "")}</div>
           </div>
         </div>
         <div class="menu-wrap">
           <button class="btn sm" onclick="toggleMenu(event, ${i})">⋮</button>
           <div id="menu-${i}" class="menu-pop hidden">
-            <button onclick="downloadFile('${safeName}')">⬇️ تنزيل</button>
-            <button onclick="openEditor('${safeName}')">✏️ تعديل</button>
-            <button onclick="renameFile('${safeName}')">🏷️ إعادة تسمية</button>
-            <button onclick="setStartup('${safeName}')">🚀 تعيين كملف تشغيل</button>
-            <button onclick="showFileDetails('${safeName}','${escapeHtml(f.size)}','${escapeHtml(f.modified||'')}')">ℹ️ تفاصيل الملف</button>
-            <button style="color:#fca5a5" onclick="deleteSingleFile('${safeName}')">🗑️ حذف الملف</button>
+            <button onclick="downloadFile('${jsName}')">⬇️ تنزيل</button>
+            <button onclick="openEditor('${jsName}')">✏️ تعديل</button>
+            <button onclick="renameFile('${jsName}')">🏷️ إعادة تسمية</button>
+            <button onclick="setStartup('${jsName}')">🚀 تعيين كملف تشغيل</button>
+            <button onclick="showFileDetails('${jsName}','${jsSize}','${jsMod}')">ℹ️ تفاصيل الملف</button>
+            <button style="color:#fca5a5" onclick="deleteSingleFile('${jsName}')">🗑️ حذف الملف</button>
           </div>
         </div>
       </div>
@@ -1044,8 +1051,8 @@ function showFileDetails(name, size, modified){
   document.getElementById("detailsBody").innerHTML = `
     <div class="file-row"><span style="color:var(--muted)">الاسم:</span><strong>${escapeHtml(name)}</strong></div>
     <div class="file-row"><span style="color:var(--muted)">الحجم:</span><strong>${escapeHtml(size)}</strong></div>
-    <div class="file-row"><span style="color:var(--muted)">آخر تعديل:</span><strong>${escapeHtml(modified || '—')}</strong></div>
-    <div class="file-row"><span style="color:var(--muted)">السيرفر:</span><strong>${escapeHtml(currentServer || '—')}</strong></div>
+    <div class="file-row"><span style="color:var(--muted)">آخر تعديل:</span><strong>${escapeHtml(modified || "—")}</strong></div>
+    <div class="file-row"><span style="color:var(--muted)">السيرفر:</span><strong>${escapeHtml(currentServer || "—")}</strong></div>
   `;
   openModal("detailsModal");
 }
@@ -1088,7 +1095,7 @@ function renderPricing(){
       <h3>${escapeHtml(p.name)}</h3>
       <h2 style="color:var(--accent);font-size:28px">${escapeHtml(p.price)}</h2>
       <p style="color:var(--muted);font-size:13px">${escapeHtml(p.specs)}</p>
-      <button class="btn primary" onclick="selectPlan('${escapeHtml(p.id)}')">تفعيل الباقة</button>
+      <button class="btn primary" onclick="selectPlan('${escapeJs(p.id)}')">تفعيل الباقة</button>
     </div>
   `).join("");
 }
@@ -1123,12 +1130,12 @@ async function loadBots(){
   document.getElementById("botsList").innerHTML = (d.bots||[]).map(b=>`
     <div class="file-row">
       <strong>🤖 ${escapeHtml(b.name)}</strong>
-      <span class="badge ${b.status==='running'?'run':'off'}">${b.status === 'running' ? '● يعمل' : '● متوقف'}</span>
+      <span class="badge ${b.status==="running" ? "run" : "off"}">${b.status === "running" ? "● يعمل" : "● متوقف"}</span>
     </div>
   `).join("") || `<div style="color:var(--muted);font-size:13px">لا توجد بوتات مضافة حالياً</div>`;
 }
 
-const PYTHON_BACKEND_SOURCE = ["__BACKEND_SOURCE__"][0];
+const PYTHON_BACKEND_SOURCE = "__BACKEND_SOURCE__";
 
 function renderBackendCode(){
   const el = document.getElementById("pythonBackendCode");
